@@ -295,6 +295,7 @@ export default function SellerParsImportPage() {
     const [linkingRowId, setLinkingRowId] = useState<number | null>(null);
     const [rulesOpen, setRulesOpen] = useState(false);
     const [rules, setRules] = useState<SellerOneMatchRule[]>([]);
+    const matchRulesPromiseRef = useRef<Promise<SellerOneMatchRule[]> | null>(null);
     const [rulePattern, setRulePattern] = useState("");
     const [ruleReplacement, setRuleReplacement] = useState("");
     const [ruleSupplierCode, setRuleSupplierCode] = useState<PriceParseSupplierCode>("edp");
@@ -661,37 +662,52 @@ export default function SellerParsImportPage() {
         await handleResetLink(row.id);
     };
 
+    const loadMatchRules = useCallback(() => {
+        const promise = fetchSellerOneRules()
+            .then((data) => data.data ?? [])
+            .catch(() => [] as SellerOneMatchRule[]);
+        matchRulesPromiseRef.current = promise;
+        return promise;
+    }, []);
+
+    useEffect(() => {
+        void loadMatchRules();
+    }, [loadMatchRules]);
+
     const openManualLink = (row: SellerOneSupplierProductItem) => {
-        const initialSearch = buildInitialSearchFromRow(row);
-        const sourceHint = {
-            brand: row.parsed?.brand || "",
-            productName: row.parsed?.product_name || row.external_name || "",
-            volume: row.parsed?.volume ?? null,
-            volumeIsMultipack: Boolean(row.parsed?.volume_is_multipack),
-            volumeMultipackCount: row.parsed?.volume_multipack_count ?? null,
-            volumeMultipackUnitMl: row.parsed?.volume_multipack_unit_ml ?? null,
-            concentration: row.parsed?.concentration ?? null,
-            isTester: Boolean(row.parsed?.is_tester),
-            isVial: Boolean(row.parsed?.is_vial),
-            isMiniature: Boolean(row.parsed?.is_miniature),
+        const open = (titleRules: SellerOneMatchRule[]) => {
+            const initialSearch = buildInitialSearchFromRow(row, titleRules);
+            const sourceHint = {
+                brand: row.parsed?.brand || "",
+                productName: row.parsed?.product_name || row.external_name || "",
+                volume: row.parsed?.volume ?? null,
+                volumeIsMultipack: Boolean(row.parsed?.volume_is_multipack),
+                volumeMultipackCount: row.parsed?.volume_multipack_count ?? null,
+                volumeMultipackUnitMl: row.parsed?.volume_multipack_unit_ml ?? null,
+                concentration: row.parsed?.concentration ?? null,
+                isTester: Boolean(row.parsed?.is_tester),
+                isVial: Boolean(row.parsed?.is_vial),
+                isMiniature: Boolean(row.parsed?.is_miniature),
+            };
+            setManualLink({
+                rowId: row.id,
+                rowName: row.external_name,
+                linkSearchBrandId: row.brand?.id ?? null,
+                productSearch: initialSearch,
+                sourceHint,
+                products: [],
+                productsLoading: false,
+                selectedProductId: null,
+                variants: [],
+                variantsLoading: false,
+                selectedVariantId: null,
+                definitionSearch: buildDefinitionSearchFromHint(sourceHint),
+                definitions: [],
+                definitionsLoading: false,
+                attachingDefinition: false,
+            });
         };
-        setManualLink({
-            rowId: row.id,
-            rowName: row.external_name,
-            linkSearchBrandId: row.brand?.id ?? null,
-            productSearch: initialSearch,
-            sourceHint,
-            products: [],
-            productsLoading: false,
-            selectedProductId: null,
-            variants: [],
-            variantsLoading: false,
-            selectedVariantId: null,
-            definitionSearch: buildDefinitionSearchFromHint(sourceHint),
-            definitions: [],
-            definitionsLoading: false,
-            attachingDefinition: false,
-        });
+        void (matchRulesPromiseRef.current ?? loadMatchRules()).then(open);
     };
 
     const pickManualVariant = (variantId: number) => {
@@ -828,6 +844,7 @@ export default function SellerParsImportPage() {
                 rulesFilterSupplier ? { supplier_code: rulesFilterSupplier } : undefined,
             );
             setRules(data.data || []);
+            void loadMatchRules();
             setRulePattern("");
             setRuleReplacement("");
             setSupplierSuccess("Правило добавлено");
@@ -850,6 +867,7 @@ export default function SellerParsImportPage() {
             rulesFilterSupplier ? { supplier_code: rulesFilterSupplier } : undefined,
         );
         setRules(data.data || []);
+        void loadMatchRules();
     };
 
     const removeRule = async (rule: SellerOneMatchRule) => {
@@ -858,6 +876,7 @@ export default function SellerParsImportPage() {
             rulesFilterSupplier ? { supplier_code: rulesFilterSupplier } : undefined,
         );
         setRules(data.data || []);
+        void loadMatchRules();
     };
 
     const resetFilters = () => {

@@ -1,7 +1,7 @@
 import type { ProductAdminItem } from "@/lib/admin-products-api";
 import type { AdminProductVariantItem, VariantDefinitionItem } from "@/lib/admin-product-variants-api";
 import { formatSetDisplayTitle } from "@/lib/variant-definition-display";
-import type { SellerOneSupplierProductItem } from "@/types/Vanille";
+import type { SellerOneMatchRule, SellerOneSupplierProductItem } from "@/types/Vanille";
 
 export function formatParsedSupplierVariantHint(parsed: {
     volume?: number | null;
@@ -142,27 +142,73 @@ export function formatDefinitionOptionLabel(definition: VariantDefinitionItem): 
     return (definition.title || "").trim() || `Формулировка ${definition.id}`;
 }
 
-export function buildInitialSearchFromRow(row: SellerOneSupplierProductItem): string {
+function normalizeSupplierRuleText(value: string): string {
+    return value
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}\s]+/gu, " ")
+        .replace(/\s+/gu, " ")
+        .trim();
+}
+
+/** Та же подмена, что у парсера: YSL → Yves Saint Laurent, одно вхождение на правило. */
+export function applySupplierTitleRules(
+    title: string,
+    rules: SellerOneMatchRule[],
+    supplierId?: number | null,
+): string {
+    const applicable = rules
+        .filter((rule) => rule.is_active && (supplierId == null || rule.supplier_id === supplierId))
+        .slice()
+        .sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
+
+    let result = title;
+    for (const rule of applicable) {
+        const pattern = rule.pattern.trim();
+        const replacement = rule.replacement;
+        if (pattern === "") {
+            continue;
+        }
+
+        const normalizedTitle = normalizeSupplierRuleText(result);
+        const normalizedReplacement = normalizeSupplierRuleText(replacement);
+        if (normalizedReplacement !== "" && normalizedTitle.startsWith(normalizedReplacement)) {
+            continue;
+        }
+
+        const next = result.replace(new RegExp(`\\b${escapeRegExp(pattern)}\\b`, "iu"), replacement);
+        if (next !== result) {
+            result = next;
+        }
+    }
+
+    return result;
+}
+
+export function buildInitialSearchFromRow(
+    row: SellerOneSupplierProductItem,
+    rules: SellerOneMatchRule[] = [],
+): string {
     const parsedBrand = row.parsed?.brand?.trim() || "";
     const parsedName = row.parsed?.product_name?.trim() || "";
+    let search = "";
 
     if (parsedBrand && parsedName) {
         const strippedName = stripBrandPrefixFromName(parsedBrand, parsedName);
-        return stripSetTailFromSearch(`${parsedBrand} ${strippedName}`.trim());
+        search = stripSetTailFromSearch(`${parsedBrand} ${strippedName}`.trim());
+    } else if (parsedName) {
+        search = stripSetTailFromSearch(parsedName);
+    } else {
+        const external = row.external_name || "";
+        const compact = external
+            .replace(/\b(test|tester)\b/gi, " ")
+            .replace(/\b\d+(?:[.,]\d+)?\s*(ml|мл)\b/gi, " ")
+            .replace(/\b(edp|edt|edc|parfum|extrait)\b/gi, " ")
+            .replace(/\s+/g, " ")
+            .trim();
+        search = stripSetTailFromSearch(compact || external);
     }
 
-    if (parsedName) {
-        return stripSetTailFromSearch(parsedName);
-    }
-
-    const external = row.external_name || "";
-    const compact = external
-        .replace(/\b(test|tester)\b/gi, " ")
-        .replace(/\b\d+(?:[.,]\d+)?\s*(ml|мл)\b/gi, " ")
-        .replace(/\b(edp|edt|edc|parfum|extrait)\b/gi, " ")
-        .replace(/\s+/g, " ")
-        .trim();
-    return stripSetTailFromSearch(compact || external);
+    return applySupplierTitleRules(search, rules, row.supplier?.id ?? null);
 }
 
 /** Убрать «set ( …)» / обрубок «set (» из строки поиска принудительной связки. */
@@ -383,7 +429,7 @@ export function extractProductEditionKeys(name: string): string[] {
         keys.push(`d:${decimal}`);
     }
 
-    let nameWithoutVolume = name
+    const nameWithoutVolume = name
         .replace(/\b\d+(?:[.,]\d+)?\s*(ml|мл)\b/giu, " ")
         .replace(/\s+/g, " ")
         .trim();
