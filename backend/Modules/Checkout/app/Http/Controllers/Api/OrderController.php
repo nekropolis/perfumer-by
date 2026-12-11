@@ -404,17 +404,20 @@ class OrderController extends Controller
                 && $fromBoundary->toDateString() === $toBoundary->toDateString()
             );
 
-        $perPage = (int) $request->input('per_page', 25);
-        if (! in_array($perPage, [25, 50, 100], true)) {
-            $perPage = 25;
-        }
-
         $hasActiveFilter = $search !== ''
             || $status !== ''
             || $period !== ''
             || $useCustomDateRange;
 
-        $orders = Order::query()
+        $perPageInput = $request->input('per_page', 25);
+        $perPage = (int) $perPageInput;
+        // Без фильтров список отдаётся целиком (per_page=all), чтобы страница не резала его на страницы.
+        $loadAll = ! $hasActiveFilter && $perPageInput === 'all';
+        if (! $loadAll && ! in_array($perPage, [25, 50, 100, 200], true)) {
+            $perPage = 25;
+        }
+
+        $query = Order::query()
             ->with([
                 'items',
                 'discountCard:id,card_number',
@@ -511,8 +514,23 @@ class OrderController extends Controller
                     now('Europe/Minsk')->toDateString(),
                     now('Europe/Minsk')->toDateString(),
                 ]
-            )
-            ->paginate($perPage);
+            );
+
+        if ($loadAll) {
+            $allOrders = $query->get();
+
+            return response()->json([
+                'data' => OrderResource::collection($allOrders),
+                'meta' => [
+                    'current_page' => 1,
+                    'last_page' => 1,
+                    'per_page' => $allOrders->count(),
+                    'total' => $allOrders->count(),
+                ],
+            ]);
+        }
+
+        $orders = $query->paginate($perPage);
 
         return response()->json([
             'data' => OrderResource::collection($orders->getCollection()),

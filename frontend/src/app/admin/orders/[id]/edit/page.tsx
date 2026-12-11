@@ -34,7 +34,7 @@ export default function AdminOrderEditPage() {
   }, [params.id]);
 
   return (
-    <AdminPageCard>
+    <AdminPageCard className="!pb-0">
       <AdminCrudHeader
         backHref="/admin/orders"
         backAriaLabel="Назад к заказам"

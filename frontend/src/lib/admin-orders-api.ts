@@ -27,8 +27,8 @@ export async function fetchOrders(params?: {
   /** YYYY-MM-DD — конец интервала shipment_date (включительно) */
   to?: string;
   page?: number;
-  /** Только 25, 50 или 100 (остальное API приведёт к 25) */
-  per_page?: number;
+  /** 25, 50, 100 или 200; "all" — весь список без фильтров (остальное API приведёт к 25) */
+  per_page?: number | "all";
 }): Promise<OrdersResponse> {
   const searchParams = new URLSearchParams();
 
@@ -56,7 +56,9 @@ export async function fetchOrders(params?: {
     searchParams.set("page", String(params.page));
   }
 
-  if (params?.per_page != null && params.per_page > 0) {
+  if (params?.per_page === "all") {
+    searchParams.set("per_page", "all");
+  } else if (params?.per_page != null && params.per_page > 0) {
     searchParams.set("per_page", String(params.per_page));
   }
 

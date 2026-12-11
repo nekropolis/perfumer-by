@@ -4950,37 +4950,38 @@ export default function AdminOrderCreateForm({
         </div>
       </div>
 
-      {error ? <div className="mt-3 text-sm text-red-600">{error}</div> : null}
+      </div>
+      </div>
 
-      <div className="mt-3 flex flex-wrap gap-2">
-        <button
-          type="submit"
-          disabled={saving || deleting}
-          className="rounded-lg bg-admin-primary px-4 py-2 text-sm text-white disabled:opacity-50"
-        >
-          {saving ? (isEdit ? "Сохранение…" : "Создание…") : isEdit ? "Сохранить" : "Создать заказ"}
-        </button>
-        <button
-          type="button"
-          disabled={saving || deleting}
-          onClick={() => router.push("/admin/orders")}
-          className="rounded-lg border px-4 py-2 text-sm disabled:opacity-50"
-        >
-          Отмена
-        </button>
-        {canDeleteOrder ? (
+      <div className="sticky bottom-0 z-20 -mx-4 flex flex-wrap items-center gap-3 border-t border-admin-border bg-admin-surface px-4 py-3 pr-16 shadow-[0_-6px_16px_-4px_rgba(17,24,39,0.10)] sm:-mx-5 sm:pl-5 sm:pr-16">
+        {error ? <p className="min-w-0 flex-1 text-sm text-red-600">{error}</p> : null}
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <button
+            type="submit"
+            disabled={saving || deleting}
+            className="rounded-lg bg-admin-primary px-4 py-2 text-sm text-white disabled:opacity-50"
+          >
+            {saving ? (isEdit ? "Сохранение…" : "Создание…") : isEdit ? "Сохранить" : "Создать заказ"}
+          </button>
           <button
             type="button"
             disabled={saving || deleting}
-            onClick={() => setConfirmDeleteOpen(true)}
-            className="rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-sm font-medium text-red-700 transition hover:bg-red-100 disabled:opacity-50"
+            onClick={() => router.push("/admin/orders")}
+            className="rounded-lg border px-4 py-2 text-sm disabled:opacity-50"
           >
-            Удалить
+            Отмена
           </button>
-        ) : null}
-      </div>
-
-      </div>
+          {canDeleteOrder ? (
+            <button
+              type="button"
+              disabled={saving || deleting}
+              onClick={() => setConfirmDeleteOpen(true)}
+              className="rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-sm font-medium text-red-700 transition hover:bg-red-100 disabled:opacity-50"
+            >
+              Удалить
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {typeof document !== "undefined" && variantTooltip

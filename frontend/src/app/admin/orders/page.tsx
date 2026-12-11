@@ -69,7 +69,9 @@ const ORDER_PERIOD_OPTIONS = [
     { value: "year", label: "Текущий год" },
 ];
 
-const ORDERS_PER_PAGE_OPTIONS = [25, 50, 100] as const;
+const ORDERS_PER_PAGE_OPTIONS = [25, 50, 100, 200] as const;
+
+const ORDERS_FILTERS_STORAGE_KEY = "admin-orders-filters";
 
 const ORDER_TABS: AdminRichTabItem<OrdersTab>[] = [
     {
@@ -213,7 +215,7 @@ function SupplierProductNameTooltip({
 
 function parseOrdersPerPage(raw: string | null): (typeof ORDERS_PER_PAGE_OPTIONS)[number] {
     const value = Number(raw);
-    if (value === 25 || value === 50 || value === 100) {
+    if (value === 25 || value === 50 || value === 100 || value === 200) {
         return value;
     }
     return 50;
@@ -222,6 +224,55 @@ function parseOrdersPerPage(raw: string | null): (typeof ORDERS_PER_PAGE_OPTIONS
 function parseOrdersPage(raw: string | null): number {
     const value = Number(raw);
     return Number.isFinite(value) && value >= 1 ? Math.floor(value) : 1;
+}
+
+type StoredOrdersFilters = {
+    search: string;
+    status: string;
+    period: string;
+    from: string;
+    to: string;
+    page: number;
+    perPage: (typeof ORDERS_PER_PAGE_OPTIONS)[number];
+};
+
+function readStoredOrdersFilters(): StoredOrdersFilters | null {
+    if (typeof window === "undefined") {
+        return null;
+    }
+    try {
+        const raw = window.sessionStorage.getItem(ORDERS_FILTERS_STORAGE_KEY);
+        if (!raw) {
+            return null;
+        }
+        const parsed = JSON.parse(raw) as Partial<StoredOrdersFilters>;
+        return {
+            search: typeof parsed.search === "string" ? parsed.search : "",
+            status: typeof parsed.status === "string" ? parsed.status : "",
+            period: typeof parsed.period === "string" ? parsed.period : "",
+            from: typeof parsed.from === "string" ? parsed.from : "",
+            to: typeof parsed.to === "string" ? parsed.to : "",
+            page: parseOrdersPage(parsed.page != null ? String(parsed.page) : null),
+            perPage: parseOrdersPerPage(parsed.perPage != null ? String(parsed.perPage) : null),
+        };
+    } catch {
+        return null;
+    }
+}
+
+function writeStoredOrdersFilters(filters: StoredOrdersFilters | null): void {
+    if (typeof window === "undefined") {
+        return;
+    }
+    try {
+        if (filters) {
+            window.sessionStorage.setItem(ORDERS_FILTERS_STORAGE_KEY, JSON.stringify(filters));
+        } else {
+            window.sessionStorage.removeItem(ORDERS_FILTERS_STORAGE_KEY);
+        }
+    } catch {
+        // sessionStorage может быть недоступен — фильтры всё равно живут в URL
+    }
 }
 
 function parseOrdersTab(raw: string | null): OrdersTab {
@@ -380,6 +431,8 @@ export default function AdminOrdersPage() {
     const [ordersPerPage, setOrdersPerPage] = useState<(typeof ORDERS_PER_PAGE_OPTIONS)[number]>(() =>
         parseOrdersPerPage(searchParamsFromUrl.get("per_page")),
     );
+    /** Фильтры из sessionStorage применяем после монтирования, чтобы не расходиться с SSR-разметкой. */
+    const [filtersReady, setFiltersReady] = useState(false);
     const [orderProducts, setOrderProducts] = useState<SupplierOrderReservationRow[]>([]);
     const [orderProductsFilterOrders, setOrderProductsFilterOrders] = useState<number[]>([]);
     const [orderFilter, setOrderFilter] = useState<number | "">(() =>
@@ -464,6 +517,9 @@ export default function AdminOrdersPage() {
 
     const debouncedSearch = useDebouncedValue(searchInput, 400);
     const urlQueryKey = searchParamsFromUrl.toString();
+    const hasOrdersFilters = Boolean(
+        searchInput.trim() || statusFilter || periodFilter || dateFrom.trim() || dateTo.trim(),
+    );
 
     const selectedOrders = useMemo(
         () => orders.filter((order) => selectedOrderIds.includes(order.id)),
@@ -594,10 +650,17 @@ export default function AdminOrdersPage() {
             prevOrdersListKeyRef.current = null;
             return;
         }
+        if (!filtersReady) {
+            return;
+        }
 
         const listKeyChanged =
             prevOrdersListKeyRef.current !== null && prevOrdersListKeyRef.current !== ordersListKey;
         prevOrdersListKeyRef.current = ordersListKey;
+
+        const hasListFilters = Boolean(
+            debouncedSearch.trim() || statusFilter || periodFilter || dateFrom.trim() || dateTo.trim(),
+        );
 
         const pageForRequest = listKeyChanged ? 1 : ordersPage;
         if (listKeyChanged && ordersPage !== 1) {
@@ -624,8 +687,8 @@ export default function AdminOrdersPage() {
                     period: manualRange ? undefined : periodFilter || undefined,
                     from: dateFrom.trim() || undefined,
                     to: dateTo.trim() || undefined,
-                    page: pageForRequest,
-                    per_page: ordersPerPage,
+                    page: hasListFilters ? pageForRequest : 1,
+                    per_page: hasListFilters ? ordersPerPage : "all",
                 });
 
                 if (cancelled) {
@@ -655,6 +718,7 @@ export default function AdminOrdersPage() {
         };
     }, [
         activeTab,
+        filtersReady,
         ordersListKey,
         ordersPage,
         debouncedSearch,
@@ -667,20 +731,39 @@ export default function AdminOrdersPage() {
     ]);
 
     useEffect(() => {
-        setSearchInput(searchParamsFromUrl.get("search") ?? "");
-        setStatusFilter(searchParamsFromUrl.get("status") ?? "");
-        setPeriodFilter(searchParamsFromUrl.get("period") ?? "");
-        setDateFrom(searchParamsFromUrl.get("from") ?? "");
-        setDateTo(searchParamsFromUrl.get("to") ?? "");
-        setOrdersPage(parseOrdersPage(searchParamsFromUrl.get("page")));
-        setOrdersPerPage(parseOrdersPerPage(searchParamsFromUrl.get("per_page")));
+        const hasExplicitFilters = ["search", "status", "period", "from", "to", "page", "per_page"].some(
+            (key) => searchParamsFromUrl.get(key) != null,
+        );
+        const stored = hasExplicitFilters ? null : readStoredOrdersFilters();
+
+        if (stored) {
+            setSearchInput(stored.search);
+            setStatusFilter(stored.status);
+            setPeriodFilter(stored.period);
+            setDateFrom(stored.from);
+            setDateTo(stored.to);
+            setOrdersPage(stored.page);
+            setOrdersPerPage(stored.perPage);
+        } else {
+            setSearchInput(searchParamsFromUrl.get("search") ?? "");
+            setStatusFilter(searchParamsFromUrl.get("status") ?? "");
+            setPeriodFilter(searchParamsFromUrl.get("period") ?? "");
+            setDateFrom(searchParamsFromUrl.get("from") ?? "");
+            setDateTo(searchParamsFromUrl.get("to") ?? "");
+            setOrdersPage(parseOrdersPage(searchParamsFromUrl.get("page")));
+            setOrdersPerPage(parseOrdersPerPage(searchParamsFromUrl.get("per_page")));
+        }
         setActiveTab(parseOrdersTab(searchParamsFromUrl.get("tab")));
         setOrderFilter(parseOrderFilter(searchParamsFromUrl.get("order_id")));
+        setFiltersReady(true);
         // Только при реальном изменении query string — иначе сброс фильтра откатывается из старого URL.
         // eslint-disable-next-line react-hooks/exhaustive-deps -- urlQueryKey отражает searchParamsFromUrl
     }, [urlQueryKey]);
 
     useEffect(() => {
+        if (!filtersReady) {
+            return;
+        }
         const nextQuery = buildOrdersFiltersQuery({
             search: searchInput,
             status: statusFilter,
@@ -688,7 +771,7 @@ export default function AdminOrdersPage() {
             from: dateFrom,
             to: dateTo,
             page: ordersPage,
-            perPage: ordersPerPage,
+            perPage: hasOrdersFilters ? ordersPerPage : 25,
             tab: activeTab,
             orderId: orderFilter,
         });
@@ -721,6 +804,8 @@ export default function AdminOrdersPage() {
         activeTab,
         dateFrom,
         dateTo,
+        filtersReady,
+        hasOrdersFilters,
         orderFilter,
         ordersPage,
         ordersPerPage,
@@ -732,25 +817,49 @@ export default function AdminOrdersPage() {
     ]);
 
     useEffect(() => {
-        if (searchParamsFromUrl.get("created") === "1") {
-            setToast({ type: "success", message: "Заказ создан" });
-            const params = new URLSearchParams(urlQueryKey);
-            params.delete("created");
-            params.delete("updated");
-            const qs = params.toString();
-            replaceOrdersUrl(qs ? `${pathname}?${qs}` : pathname);
+        const created = searchParamsFromUrl.get("created") === "1";
+        const updated = searchParamsFromUrl.get("updated") === "1";
+        if (!created && !updated) {
             return;
         }
-        if (searchParamsFromUrl.get("updated") === "1") {
-            setToast({ type: "success", message: "Заказ сохранён" });
-            const params = new URLSearchParams(urlQueryKey);
-            params.delete("created");
-            params.delete("updated");
-            const qs = params.toString();
-            replaceOrdersUrl(qs ? `${pathname}?${qs}` : pathname);
-        }
+        setToast({ type: "success", message: created ? "Заказ создан" : "Заказ сохранён" });
+        // Убираем one-shot флаг, не трогая фильтры, которые уже лежат в URL.
+        const params = new URLSearchParams(window.location.search);
+        params.delete("created");
+        params.delete("updated");
+        const qs = params.toString();
+        replaceOrdersUrl(qs ? `${pathname}?${qs}` : pathname);
         // eslint-disable-next-line react-hooks/exhaustive-deps -- urlQueryKey отражает searchParamsFromUrl
     }, [urlQueryKey, pathname]);
+
+    useEffect(() => {
+        if (!filtersReady) {
+            return;
+        }
+        writeStoredOrdersFilters(
+            hasOrdersFilters
+                ? {
+                      search: searchInput,
+                      status: statusFilter,
+                      period: periodFilter,
+                      from: dateFrom,
+                      to: dateTo,
+                      page: ordersPage,
+                      perPage: ordersPerPage,
+                  }
+                : null,
+        );
+    }, [
+        filtersReady,
+        hasOrdersFilters,
+        searchInput,
+        statusFilter,
+        periodFilter,
+        dateFrom,
+        dateTo,
+        ordersPage,
+        ordersPerPage,
+    ]);
 
     useEffect(() => {
         const visibleOrderIds = new Set(orders.map((order) => order.id));
@@ -1231,9 +1340,6 @@ export default function AdminOrdersPage() {
         setToast(null);
     };
 
-    const hasOrdersFilters = Boolean(
-        searchInput.trim() || statusFilter || periodFilter || dateFrom.trim() || dateTo.trim(),
-    );
     const hasProductsFilters = Boolean(orderFilter !== "" && orderFilter != null);
 
     const handleOpenReceiptModal = async () => {
@@ -1490,7 +1596,7 @@ export default function AdminOrdersPage() {
                 from: dateFrom.trim() || undefined,
                 to: dateTo.trim() || undefined,
                 page: 1,
-                per_page: ordersPerPage,
+                per_page: hasOrdersFilters ? ordersPerPage : "all",
             });
             setOrdersPage(1);
             setOrders(ordersResponse.data);
@@ -1770,7 +1876,7 @@ export default function AdminOrdersPage() {
                             title="Заказы не найдены"
                             description="Попробуйте изменить поиск, статус или фильтр по дате отправки."
                         />
-                    ) : (
+                    ) : hasOrdersFilters ? (
                         <div className="mt-4 flex flex-col gap-3 border-t border-admin-border pt-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
                             <label className="flex cursor-pointer items-center gap-2 text-sm text-admin-text-secondary">
                                 На странице
@@ -1778,7 +1884,7 @@ export default function AdminOrdersPage() {
                                     value={ordersPerPage}
                                     onChange={(e) => {
                                         const v = Number(e.target.value);
-                                        if (v === 25 || v === 50 || v === 100) {
+                                        if (v === 25 || v === 50 || v === 100 || v === 200) {
                                             setOrdersPerPage(v as (typeof ORDERS_PER_PAGE_OPTIONS)[number]);
                                         }
                                     }}
@@ -1804,7 +1910,14 @@ export default function AdminOrdersPage() {
                                 />
                             </div>
                         </div>
-                    )}
+                    ) : null}
+                    {orders.length > 0 && !hasOrdersFilters ? (
+                        <div className="mt-5 flex items-center gap-3 text-[10px] font-semibold uppercase tracking-[0.18em] text-admin-text-muted/80">
+                            <span className="h-px flex-1 bg-admin-border" />
+                            <span className="shrink-0">Конец списка</span>
+                            <span className="h-px flex-1 bg-admin-border" />
+                        </div>
+                    ) : null}
                 </>
             )}
 
